@@ -1,6 +1,7 @@
-import { useRef } from 'react';
-import { Download, Moon, RotateCcw, Sun, Upload, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Download, Moon, RotateCcw, Sun, Trash2, Upload, X } from 'lucide-react';
 import { EQUIPMENT_LABELS } from '../data/exercises';
+import { sanitizeAppState } from '../lib/engine';
 import type {
   AppState,
   EquipmentId,
@@ -18,6 +19,7 @@ interface ProfileModalProps {
   onUpdateProfile: (patch: Partial<UserProfile>) => void;
   onImportState: (imported: AppState) => void;
   onResetState: () => void;
+  onClearAllData: () => void;
 }
 
 const GOALS: { id: GoalId; label: string; detail: string }[] = [
@@ -51,8 +53,10 @@ export function ProfileModal({
   onUpdateProfile,
   onImportState,
   onResetState,
+  onClearAllData,
 }: ProfileModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importFeedback, setImportFeedback] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null);
 
   const toggleEquipment = (id: EquipmentId) => {
     if (id === 'bodyweight') return;
@@ -84,16 +88,29 @@ export function ProfileModal({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setImportFeedback(null);
+    const MAX_BACKUP_BYTES = 2 * 1024 * 1024;
+    if (file.size > MAX_BACKUP_BYTES) {
+      setImportFeedback({ kind: 'error', text: 'Backup file exceeds the 2 MB limit.' });
+      e.target.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(String(reader.result)) as AppState;
-        if (parsed && parsed.profile) {
-          onImportState(parsed);
+        const parsed: unknown = JSON.parse(String(reader.result));
+        const clean = sanitizeAppState(parsed);
+        if (!clean) {
+          setImportFeedback({ kind: 'error', text: 'That file is not a valid Homefield backup.' });
+          return;
         }
+        onImportState(clean);
       } catch {
-        // Ignore invalid JSON gracefully
+        setImportFeedback({ kind: 'error', text: 'Could not read JSON backup file.' });
       }
+    };
+    reader.onerror = () => {
+      setImportFeedback({ kind: 'error', text: 'Failed to read the selected file.' });
     };
     reader.readAsText(file);
     e.target.value = '';
@@ -376,7 +393,23 @@ export function ProfileModal({
                 <RotateCcw className="h-3.5 w-3.5" />
                 Reset sample data
               </button>
+              <button
+                type="button"
+                onClick={onClearAllData}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line px-3 text-xs font-medium text-ink-muted transition-colors hover:bg-surface-subtle hover:text-ink"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Clear all data
+              </button>
             </div>
+            {importFeedback && (
+              <p
+                role="alert"
+                className="mt-2.5 text-xs font-medium text-[#b5332a] dark:text-[#e56b62]"
+              >
+                {importFeedback.text}
+              </p>
+            )}
           </div>
         </div>
 

@@ -108,30 +108,270 @@ export function createInitialState(): AppState {
   };
 }
 
+const VALID_GOALS = new Set<UserProfile['goal']>([
+  'strength',
+  'conditioning',
+  'mobility',
+  'longevity',
+  'posture',
+]);
+const VALID_LEVELS = new Set<UserProfile['level']>(['foundation', 'intermediate', 'advanced']);
+const VALID_BUDGETS = new Set<UserProfile['timeBudget']>([10, 20, 30, 45]);
+const VALID_EQUIPMENT = new Set<UserProfile['equipment'][number]>([
+  'bodyweight',
+  'dumbbells',
+  'kettlebell',
+  'band',
+  'pullup_bar',
+  'chair',
+]);
+const VALID_CONCERNS = new Set<UserProfile['concerns'][number]>([
+  'knees',
+  'wrists',
+  'lower_back',
+  'shoulders',
+]);
+const VALID_SEX_REF = new Set<UserProfile['sexRef']>(['male', 'female', 'neutral']);
+const VALID_SOURCES = new Set<SessionLog['source']>([
+  'personalized',
+  'idea',
+  'roulette',
+  'deck',
+  'timer',
+]);
+const VALID_TEST_IDS = new Set<string>([
+  'pushup-2min',
+  'plank-hold',
+  'wall-sit',
+  'squat-1min',
+  'mobility-reach',
+  'step-recovery',
+]);
+const VALID_DECK_SIZES = new Set<number>([16, 26, 52]);
+const FORBIDDEN_KEYS = new Set<string>(['__proto__', 'constructor', 'prototype']);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function safeString(value: unknown, maxLen: number, fallback = ''): string {
+  if (typeof value !== 'string') return fallback;
+  return value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, maxLen);
+}
+
+function safeNumber(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+function safeIsoDate(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 40) return null;
+  const ts = Date.parse(value);
+  if (Number.isNaN(ts)) return null;
+  return new Date(ts).toISOString();
+}
+
+export function createEmptyState(): AppState {
+  return {
+    profile: { ...DEFAULT_PROFILE, name: '' },
+    sessions: [],
+    testRecords: [],
+    deckRecords: [],
+    savedIdeaIds: [],
+    savedTipIds: [],
+    checkedTips: {},
+    onboardedNoteDismissed: true,
+  };
+}
+
+export function sanitizeAppState(raw: unknown): AppState | null {
+  if (!isPlainObject(raw)) return null;
+  const rawProfile = raw.profile;
+  if (!isPlainObject(rawProfile)) return null;
+
+  const rawEq = Array.isArray(rawProfile.equipment) ? rawProfile.equipment : [];
+  const equipment = Array.from(
+    new Set([
+      'bodyweight' as const,
+      ...rawEq.filter(
+        (item): item is UserProfile['equipment'][number] =>
+          typeof item === 'string' && VALID_EQUIPMENT.has(item as UserProfile['equipment'][number]),
+      ),
+    ]),
+  );
+
+  const rawConcerns = Array.isArray(rawProfile.concerns) ? rawProfile.concerns : [];
+  const concerns = Array.from(
+    new Set(
+      rawConcerns.filter(
+        (item): item is UserProfile['concerns'][number] =>
+          typeof item === 'string' && VALID_CONCERNS.has(item as UserProfile['concerns'][number]),
+      ),
+    ),
+  );
+
+  const profile: UserProfile = {
+    name: safeString(rawProfile.name, 24, DEFAULT_PROFILE.name),
+    goal:
+      typeof rawProfile.goal === 'string' && VALID_GOALS.has(rawProfile.goal as UserProfile['goal'])
+        ? (rawProfile.goal as UserProfile['goal'])
+        : DEFAULT_PROFILE.goal,
+    level:
+      typeof rawProfile.level === 'string' &&
+      VALID_LEVELS.has(rawProfile.level as UserProfile['level'])
+        ? (rawProfile.level as UserProfile['level'])
+        : DEFAULT_PROFILE.level,
+    timeBudget:
+      typeof rawProfile.timeBudget === 'number' &&
+      VALID_BUDGETS.has(rawProfile.timeBudget as UserProfile['timeBudget'])
+        ? (rawProfile.timeBudget as UserProfile['timeBudget'])
+        : DEFAULT_PROFILE.timeBudget,
+    equipment,
+    quietMode:
+      typeof rawProfile.quietMode === 'boolean' ? rawProfile.quietMode : DEFAULT_PROFILE.quietMode,
+    concerns,
+    age: safeNumber(rawProfile.age, 16, 90, DEFAULT_PROFILE.age),
+    sexRef:
+      typeof rawProfile.sexRef === 'string' &&
+      VALID_SEX_REF.has(rawProfile.sexRef as UserProfile['sexRef'])
+        ? (rawProfile.sexRef as UserProfile['sexRef'])
+        : DEFAULT_PROFILE.sexRef,
+    units: rawProfile.units === 'imperial' ? 'imperial' : 'metric',
+    soundEnabled:
+      typeof rawProfile.soundEnabled === 'boolean'
+        ? rawProfile.soundEnabled
+        : DEFAULT_PROFILE.soundEnabled,
+    theme: rawProfile.theme === 'dark' ? 'dark' : 'light',
+    weeklyTargetMinutes: safeNumber(
+      rawProfile.weeklyTargetMinutes,
+      30,
+      600,
+      DEFAULT_PROFILE.weeklyTargetMinutes,
+    ),
+  };
+
+  const sessions: SessionLog[] = [];
+  if (Array.isArray(raw.sessions)) {
+    for (const item of raw.sessions.slice(0, 2000)) {
+      if (!isPlainObject(item)) continue;
+      const dateIso = safeIsoDate(item.dateIso);
+      const title = safeString(item.title, 80);
+      if (!dateIso || !title) continue;
+      sessions.push({
+        id: safeString(item.id, 64, `sess-${sessions.length}`),
+        dateIso,
+        title,
+        durationMinutes: safeNumber(item.durationMinutes, 1, 300, 10),
+        exercisesCompleted: safeNumber(item.exercisesCompleted, 1, 500, 1),
+        source:
+          typeof item.source === 'string' && VALID_SOURCES.has(item.source as SessionLog['source'])
+            ? (item.source as SessionLog['source'])
+            : 'personalized',
+        ...(safeString(item.notes, 160) ? { notes: safeString(item.notes, 160) } : {}),
+      });
+    }
+  }
+
+  const testRecords: TestRecord[] = [];
+  if (Array.isArray(raw.testRecords)) {
+    for (const item of raw.testRecords.slice(0, 1000)) {
+      if (!isPlainObject(item)) continue;
+      const dateIso = safeIsoDate(item.dateIso);
+      if (!dateIso || typeof item.testId !== 'string' || !VALID_TEST_IDS.has(item.testId)) {
+        continue;
+      }
+      const value = safeNumber(item.value, 1, 9999, 0);
+      if (value <= 0) continue;
+      const cleanNote = safeString(item.note, 160);
+      testRecords.push({
+        id: safeString(item.id, 64, `test-${testRecords.length}`),
+        testId: item.testId,
+        dateIso,
+        value,
+        ...(cleanNote ? { note: cleanNote } : {}),
+      });
+    }
+  }
+
+  const deckRecords: AppState['deckRecords'] = [];
+  if (Array.isArray(raw.deckRecords)) {
+    for (const item of raw.deckRecords.slice(0, 500)) {
+      if (!isPlainObject(item)) continue;
+      const dateIso = safeIsoDate(item.dateIso);
+      if (!dateIso) continue;
+      const sz =
+        typeof item.deckSize === 'number' && VALID_DECK_SIZES.has(item.deckSize)
+          ? (item.deckSize as 16 | 26 | 52)
+          : 26;
+      const rawSuits = isPlainObject(item.suits) ? item.suits : {};
+      deckRecords.push({
+        id: safeString(item.id, 64, `deck-${deckRecords.length}`),
+        dateIso,
+        deckSize: sz,
+        elapsedSeconds: safeNumber(item.elapsedSeconds, 1, 14400, 60),
+        totalReps: safeNumber(item.totalReps, 0, 5000, 0),
+        suits: {
+          spades: safeString(rawSuits.spades, 60, 'Tempo Bodyweight Squat'),
+          hearts: safeString(rawSuits.hearts, 60, 'Tempo Push-Up'),
+          diamonds: safeString(rawSuits.diamonds, 60, 'Alternating Reverse Lunge'),
+          clubs: safeString(rawSuits.clubs, 60, 'Slow Dead Bug'),
+        },
+      });
+    }
+  }
+
+  const savedIdeaIds = Array.isArray(raw.savedIdeaIds)
+    ? Array.from(
+        new Set(
+          raw.savedIdeaIds
+            .slice(0, 200)
+            .filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 64),
+        ),
+      )
+    : [];
+
+  const savedTipIds = Array.isArray(raw.savedTipIds)
+    ? Array.from(
+        new Set(
+          raw.savedTipIds
+            .slice(0, 200)
+            .filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 64),
+        ),
+      )
+    : [];
+
+  const checkedTips: Record<string, string[]> = {};
+  if (isPlainObject(raw.checkedTips)) {
+    for (const key of Object.keys(raw.checkedTips).slice(0, 100)) {
+      if (FORBIDDEN_KEYS.has(key) || key.length > 64) continue;
+      const list = raw.checkedTips[key];
+      if (!Array.isArray(list)) continue;
+      checkedTips[key] = list
+        .slice(0, 40)
+        .map((entry) => safeString(entry, 200))
+        .filter(Boolean);
+    }
+  }
+
+  return {
+    profile,
+    sessions,
+    testRecords,
+    deckRecords,
+    savedIdeaIds,
+    savedTipIds,
+    checkedTips,
+    onboardedNoteDismissed: Boolean(raw.onboardedNoteDismissed),
+  };
+}
+
 export function loadAppState(): AppState {
   if (typeof window === 'undefined') return createInitialState();
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialState();
-    const parsed = JSON.parse(raw) as Partial<AppState>;
-    return {
-      profile: {
-        ...DEFAULT_PROFILE,
-        ...(parsed.profile || {}),
-        equipment:
-          parsed.profile?.equipment && parsed.profile.equipment.length > 0
-            ? Array.from(new Set(['bodyweight', ...parsed.profile.equipment]))
-            : DEFAULT_PROFILE.equipment,
-      },
-      sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
-      testRecords: Array.isArray(parsed.testRecords) ? parsed.testRecords : [],
-      deckRecords: Array.isArray(parsed.deckRecords) ? parsed.deckRecords : [],
-      savedIdeaIds: Array.isArray(parsed.savedIdeaIds) ? parsed.savedIdeaIds : [],
-      savedTipIds: Array.isArray(parsed.savedTipIds) ? parsed.savedTipIds : [],
-      checkedTips:
-        parsed.checkedTips && typeof parsed.checkedTips === 'object' ? parsed.checkedTips : {},
-      onboardedNoteDismissed: Boolean(parsed.onboardedNoteDismissed),
-    };
+    const parsed: unknown = JSON.parse(raw);
+    return sanitizeAppState(parsed) ?? createInitialState();
   } catch {
     return createInitialState();
   }

@@ -16,10 +16,12 @@ import { TestsView } from './components/TestsView';
 import { TipsView } from './components/TipsView';
 import { TodayView } from './components/TodayView';
 import {
+  createEmptyState,
   createInitialState,
   generatePersonalizedWorkout,
   loadAppState,
   saveAppState,
+  STORAGE_KEY,
 } from './lib/engine';
 import type {
   AppState,
@@ -347,6 +349,15 @@ export default function App() {
           }}
           onResetState={() => {
             setState(createInitialState());
+            setProfileOpen(false);
+          }}
+          onClearAllData={() => {
+            try {
+              window.localStorage.removeItem(STORAGE_KEY);
+            } catch {
+              // Ignore storage removal errors in restricted modes
+            }
+            setState(createEmptyState());
             setProfileOpen(false);
           }}
         />
