@@ -1,0 +1,6 @@
+{
+  "name": "Homefield",
+  "description": "A refined home athletic studio for personalized workouts, benchmark tests, interactive training tools, and practical conditioning guides.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
